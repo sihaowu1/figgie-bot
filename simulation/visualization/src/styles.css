@@ -1,0 +1,849 @@
+:root {
+  color-scheme: dark;
+  --bg: #101315;
+  --panel: #181d20;
+  --panel-strong: #20272b;
+  --ink: #f4efe4;
+  --muted: #9aa6a4;
+  --line: #303a3d;
+  --green: #48c78e;
+  --red: #ef6f6c;
+  --gold: #d6ad5c;
+  --blue: #72a7ff;
+  --shadow: 0 20px 80px rgb(0 0 0 / 0.35);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 1080px;
+  min-height: 100vh;
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top left, rgb(214 173 92 / 0.14), transparent 34rem),
+    linear-gradient(135deg, #0b0e10 0%, var(--bg) 45%, #15110d 100%);
+}
+
+button,
+select,
+input {
+  font: inherit;
+}
+
+button,
+select {
+  color: var(--ink);
+  background: #252d31;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.6rem 0.95rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  color: #687472;
+  cursor: not-allowed;
+}
+
+button.primary {
+  color: #111;
+  background: var(--gold);
+  border-color: var(--gold);
+  font-weight: 800;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(1.8rem, 2vw, 2.4rem);
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  font-size: 1.05rem;
+}
+
+h3 {
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.app-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  padding: 1.25rem 1.25rem 7.7rem;
+  gap: 1rem;
+}
+
+.topbar,
+.game-layout,
+.live-layout,
+.lobby-layout,
+.timeline-dock {
+  width: min(1500px, calc(100vw - 2.5rem));
+  margin: 0 auto;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1.2rem;
+}
+
+.eyebrow {
+  color: var(--gold);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.round-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.round-meta span {
+  color: var(--muted);
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.45rem 0.7rem;
+}
+
+.game-layout {
+  display: grid;
+  grid-template-columns: 310px minmax(530px, 1fr) 330px;
+  gap: 1rem;
+}
+
+.panel,
+.market-column,
+.timeline-dock {
+  background: rgb(24 29 32 / 0.9);
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  box-shadow: var(--shadow);
+}
+
+.panel,
+.market-column {
+  min-height: 0;
+  padding: 1rem;
+}
+
+.panel-heading,
+.market-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.cash-card {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 1.1rem;
+  padding: 1rem;
+  background: linear-gradient(135deg, #263236, #1c2225);
+  border: 1px solid #394548;
+  border-radius: 22px;
+}
+
+.cash-card span,
+.cash-card small,
+.clock-card small,
+.muted {
+  color: var(--muted);
+}
+
+.cash-card strong {
+  font-size: 2.2rem;
+  letter-spacing: -0.06em;
+}
+
+.positive {
+  color: var(--green) !important;
+}
+
+.negative {
+  color: var(--red) !important;
+}
+
+.hand-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.75rem;
+  margin: 0.7rem 0 1rem;
+}
+
+.suit-card,
+.market-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+}
+
+.suit-card {
+  min-height: 126px;
+  padding: 1rem;
+}
+
+.suit-card::after,
+.market-card::after {
+  content: "";
+  position: absolute;
+  inset: auto -30px -45px auto;
+  width: 110px;
+  height: 110px;
+  border-radius: 999px;
+  opacity: 0.14;
+  background: currentColor;
+}
+
+.hearts,
+.diamonds {
+  color: var(--red);
+}
+
+.clubs,
+.spades {
+  color: var(--blue);
+}
+
+.suit-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  color: #111;
+  background: currentColor;
+  border-radius: 50%;
+  font-weight: 900;
+}
+
+.suit-card strong {
+  display: block;
+  margin-top: 0.7rem;
+  color: var(--ink);
+  font-size: 2rem;
+}
+
+.suit-card small {
+  color: var(--muted);
+}
+
+.ticket {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  background: #111618;
+  border: 1px dashed #3b464a;
+  border-radius: 22px;
+}
+
+.ticket-row,
+.timeline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+
+.ticket-controls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+
+.ticket p {
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.market-column {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  /* Pin the implicit column to the track width — without this it sizes
+     to max-content and creeps wider as quote IDs grow and trade pills
+     accumulate in .trade-list. */
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.clock-card {
+  min-width: 136px;
+  padding: 0.8rem 1rem;
+  text-align: right;
+  background: #111618;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+.clock-card span {
+  display: block;
+  font-size: 1.4rem;
+  font-weight: 900;
+  letter-spacing: -0.05em;
+}
+
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 0.9rem;
+}
+
+/* Same min-width fix as on .live-layout: every nested grid track needs
+   its grid items to be allowed to shrink below their min-content. */
+.market-column > *,
+.market-grid > *,
+.market-card > *,
+.spread > *,
+.book-depth > * {
+  min-width: 0;
+}
+
+.market-card {
+  min-height: 250px;
+  padding: 1rem;
+}
+
+.market-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-bottom: 1rem;
+}
+
+.suit-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  color: #111;
+  background: currentColor;
+  border-radius: 14px;
+  font-weight: 900;
+}
+
+.spread {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.spread > div {
+  padding: 0.75rem;
+  color: var(--ink);
+  background: rgb(0 0 0 / 0.18);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.spread span,
+.spread small,
+.book-depth > div > span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.spread strong {
+  display: block;
+  margin: 0.2rem 0;
+  font-size: 1.55rem;
+  color: var(--ink);
+}
+
+.book-depth {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+}
+
+.book-depth > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Each side (Bids / Offers) gets a fixed cap. Anything beyond ~5 rows
+   scrolls inside the card; the card itself stays at its track width. */
+.book-depth .quote-stack {
+  flex: 1 1 auto;
+  max-height: 8.4rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.quote-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0.35rem 0 0;
+  padding: 0.42rem 0.55rem;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.045);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.quote-row strong,
+.quote-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trade-strip {
+  margin-top: 1rem;
+}
+
+.trade-list {
+  display: flex;
+  gap: 0.6rem;
+  min-height: 58px;
+  margin-top: 0.55rem;
+  overflow-x: auto;
+}
+
+.trade-pill {
+  min-width: 210px;
+  padding: 0.65rem 0.75rem;
+  background: #111618;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.trade-pill span {
+  margin-left: 0.4rem;
+  color: var(--gold);
+}
+
+.trade-pill small {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--muted);
+}
+
+.sidebar {
+  display: grid;
+  grid-template-rows: auto auto auto 1fr;
+  gap: 0.8rem;
+}
+
+.player-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.player-score {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: #111618;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.player-score.selected {
+  border-color: var(--gold);
+}
+
+.player-score small {
+  display: block;
+  color: var(--muted);
+}
+
+.player-score > div:last-child {
+  text-align: right;
+}
+
+.event-tape {
+  min-height: 0;
+  overflow: auto;
+  padding-right: 0.25rem;
+}
+
+.event-row {
+  display: grid;
+  grid-template-columns: 4.2rem 1fr;
+  gap: 0.55rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.event-row time {
+  color: var(--gold);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.event-row p {
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.event-row.CommandRejected p {
+  color: #ffaaa6;
+}
+
+.event-row.TradeExecuted p {
+  color: #b7f4d5;
+}
+
+.timeline-dock {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  left: 1.25rem;
+  padding: 1rem;
+  backdrop-filter: blur(18px);
+}
+
+.timeline-row {
+  justify-content: flex-start;
+}
+
+.time-readout {
+  margin-left: auto;
+  text-align: right;
+}
+
+.time-readout strong {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.time-readout span {
+  color: var(--muted);
+}
+
+.range-wrap {
+  position: relative;
+  margin-top: 0.9rem;
+  padding-top: 0.35rem;
+}
+
+#time-slider {
+  width: 100%;
+  accent-color: var(--gold);
+}
+
+.range-markers {
+  position: absolute;
+  top: 0;
+  right: 0.5rem;
+  left: 0.5rem;
+  height: 0.5rem;
+  pointer-events: none;
+}
+
+.range-markers span {
+  position: absolute;
+  width: 2px;
+  height: 0.5rem;
+  background: rgb(244 239 228 / 0.45);
+}
+
+@media (max-width: 1180px) {
+  body {
+    min-width: 0;
+  }
+
+  .game-layout,
+  .live-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .topbar,
+  .game-layout,
+  .live-layout,
+  .lobby-layout,
+  .timeline-dock {
+    width: calc(100vw - 2rem);
+  }
+}
+
+/* ---------- Spectator-specific layout ---------- */
+
+.live-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.6fr) minmax(260px, 0.9fr);
+  gap: 1rem;
+}
+
+/* Grid children default to min-width: auto, which is the intrinsic
+   min-content width — that's what was letting the order-book column
+   stretch past the screen. Allow every column to shrink to fit. */
+.live-layout > * {
+  min-width: 0;
+}
+
+.lobby-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 720px);
+  justify-content: center;
+  margin-top: 1.5rem;
+}
+
+.lobby-config {
+  padding: 1.4rem;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+
+.config-grid label {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.config-grid input {
+  padding: 0.6rem 0.8rem;
+  color: var(--ink);
+  background: #111618;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.slot-list {
+  margin-top: 0.5rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.slot-row {
+  display: grid;
+  grid-template-columns: 70px 1fr 1fr;
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.6rem 0.8rem;
+  background: #111618;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.slot-id {
+  color: var(--gold);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
+
+.slot-name-preview {
+  color: var(--muted);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+.lobby-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1.1rem;
+}
+
+.error {
+  margin-bottom: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  color: #ffaaa6;
+  background: rgb(239 111 108 / 0.1);
+  border: 1px solid rgb(239 111 108 / 0.4);
+  border-radius: 12px;
+}
+
+.lobby-config code {
+  padding: 0.1rem 0.4rem;
+  color: var(--gold);
+  background: rgb(0 0 0 / 0.35);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+.status.ok {
+  color: var(--green);
+  border-color: rgb(72 199 142 / 0.6);
+}
+
+.status.warn {
+  color: #ffd28a;
+  border-color: rgb(255 210 138 / 0.5);
+}
+
+.agents-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.7rem;
+  align-content: start;
+  padding: 0.4rem 0;
+}
+
+.agent-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  background: rgb(24 29 32 / 0.9);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+
+.agent-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.agent-card header strong {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.agent-kind {
+  color: var(--gold);
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.agent-cash {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+
+.agent-cash span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.agent-cash strong {
+  font-size: 1.4rem;
+  letter-spacing: -0.04em;
+}
+
+.agent-hand {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+}
+
+.hand-cell {
+  display: grid;
+  place-items: center;
+  gap: 0.2rem;
+  padding: 0.5rem 0.4rem;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.hand-cell .suit-letter {
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 0.85rem;
+}
+
+.hand-cell strong {
+  color: var(--ink);
+  font-size: 1.05rem;
+}
+
+.market-card.goal {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px rgb(214 173 92 / 0.5) inset;
+}
+
+.goal-suit {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+.goal-suit.hearts strong,
+.goal-suit.diamonds strong {
+  color: var(--red);
+}
+
+.goal-suit.clubs strong,
+.goal-suit.spades strong {
+  color: var(--blue);
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+button.active {
+  background: var(--gold);
+  color: #111;
+  border-color: var(--gold);
+}
+
+.result-panel {
+  padding: 0.8rem 0.9rem;
+  background: rgb(72 199 142 / 0.07);
+  border: 1px solid rgb(72 199 142 / 0.4);
+  border-radius: 18px;
+}
+
+.result-panel ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result-panel li {
+  font-size: 0.85rem;
+}
+
+.result-panel li small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
