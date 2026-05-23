@@ -7,8 +7,8 @@ import {
   describeEvent,
   formatTime,
   nextTimelineTime,
-  snapToNearestTick,
-  stepByTick
+  snapToNearestEvent,
+  stepByEvent
 } from "./replay.js";
 import {
   createSpectatorClient,
@@ -31,8 +31,7 @@ const ui = {
     starting_cash: 350,
     pot_size: 200,
     round_length_ms: 30000,
-    seed: 42,
-    tick_ms: 100
+    seed: 42
   },
   slotKinds: Array.from({ length: DEFAULT_NUM_SLOTS }, (_, i) =>
     ["chaos", "sell", "naive", "chaos", "sell"][i] ?? "chaos"
@@ -40,7 +39,6 @@ const ui = {
   numSlots: DEFAULT_NUM_SLOTS,
   seedInput: 42,
   roundLengthInput: 30000,
-  tickMsInput: 100,
   timeMs: 0,
   followLive: true,
   playing: false,
@@ -64,7 +62,6 @@ const client = createSpectatorClient(DEFAULT_URL, {
     }
     ui.seedInput = ui.defaultConfig.seed ?? ui.seedInput;
     ui.roundLengthInput = ui.defaultConfig.round_length_ms ?? ui.roundLengthInput;
-    ui.tickMsInput = ui.defaultConfig.tick_ms ?? ui.tickMsInput;
     render();
   },
   onRoundConfigured: () => {
@@ -162,9 +159,6 @@ function renderLobby() {
           <label>Round length (ms)
             <input id="round-length" type="number" min="1000" step="1000" value="${ui.roundLengthInput}">
           </label>
-          <label>Tick (ms)
-            <input id="tick-ms" type="number" min="10" step="10" value="${ui.tickMsInput}">
-          </label>
           <label>Seed
             <input id="seed-input" type="number" value="${ui.seedInput}">
           </label>
@@ -229,7 +223,7 @@ function renderLive() {
   }).join("");
 
   const timeline = buildTimeline({
-    config: { roundLengthMs, tickMs: round.config.tickMs },
+    config: { roundLengthMs },
     events: round.events
   });
 
@@ -306,7 +300,7 @@ function renderLive() {
           type="range"
           min="0"
           max="${roundLengthMs}"
-          step="${round.config.tickMs || 50}"
+          step="1"
           value="${state.timeMs}"
           aria-label="Replay time"
         >
@@ -485,9 +479,6 @@ function bindLobbyEvents() {
   document.querySelector("#round-length")?.addEventListener("change", (event) => {
     ui.roundLengthInput = Number(event.target.value) || ui.roundLengthInput;
   });
-  document.querySelector("#tick-ms")?.addEventListener("change", (event) => {
-    ui.tickMsInput = Number(event.target.value) || ui.tickMsInput;
-  });
   document.querySelector("#seed-input")?.addEventListener("change", (event) => {
     ui.seedInput = Number(event.target.value) || ui.seedInput;
   });
@@ -512,7 +503,6 @@ function bindLobbyEvents() {
         starting_cash: ui.defaultConfig.starting_cash,
         pot_size: ui.defaultConfig.pot_size,
         round_length_ms: ui.roundLengthInput,
-        tick_ms: ui.tickMsInput,
         seed: ui.seedInput
       }
     });
@@ -532,14 +522,14 @@ function bindLiveEvents() {
     ui.playing = false;
     ui.followLive = false;
     updatePlayback();
-    ui.timeMs = stepByTick(round, ui.timeMs, -1);
+    ui.timeMs = stepByEvent(round, ui.timeMs, -1);
     render();
   });
   document.querySelector("#step-forward")?.addEventListener("click", () => {
     ui.playing = false;
     ui.followLive = false;
     updatePlayback();
-    ui.timeMs = stepByTick(round, ui.timeMs, 1);
+    ui.timeMs = stepByEvent(round, ui.timeMs, 1);
     render();
   });
   document.querySelector("#prev-event")?.addEventListener("click", () => {
@@ -565,7 +555,7 @@ function bindLiveEvents() {
     ui.playing = false;
     ui.followLive = false;
     updatePlayback();
-    ui.timeMs = snapToNearestTick(round, Number(event.target.value));
+    ui.timeMs = snapToNearestEvent(round, Number(event.target.value));
     render();
   });
   document.querySelector("#back-to-lobby")?.addEventListener("click", () => {

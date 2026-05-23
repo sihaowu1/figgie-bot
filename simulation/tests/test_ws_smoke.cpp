@@ -240,19 +240,13 @@ void run_noop_agent(int port, int player_id, std::array<bool, 4>& completed) {
         send_text_frame(socket, R"({"type":"ready"})");
 
         bool saw_round_end = false;
+        // Streaming protocol: server pushes round_start, then event deltas,
+        // then round_end when the wall-clock round-end timer fires. A no-op
+        // client never sends commands.
         while (auto frame = read_text_frame(socket)) {
             nlohmann::json message = nlohmann::json::parse(*frame);
             const std::string type = message.at("type").get<std::string>();
-            if (type == "round_start") {
-                continue;
-            }
-            if (type == "tick") {
-                nlohmann::json command{
-                    {"type", "command"},
-                    {"t", message.at("t").get<std::int64_t>()},
-                    {"command", nullptr},
-                };
-                send_text_frame(socket, command.dump());
+            if (type == "round_start" || type == "events") {
                 continue;
             }
             if (type == "round_end") {
@@ -277,7 +271,7 @@ void run_noop_agent(int port, int player_id, std::array<bool, 4>& completed) {
 
 }  // namespace
 
-FIGGIE_TEST_CASE("WebSocket server completes one no-op lockstep round") {
+FIGGIE_TEST_CASE("WebSocket server completes one no-op streaming round") {
     SocketRuntime runtime;
     const int port = reserve_ephemeral_port();
 
@@ -287,7 +281,6 @@ FIGGIE_TEST_CASE("WebSocket server completes one no-op lockstep round") {
     config.game.seed = 42;
     config.host = "127.0.0.1";
     config.port = port;
-    config.tick_ms = 10;
 
     std::ostringstream log;
     WsServer server(config);

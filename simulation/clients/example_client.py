@@ -25,12 +25,10 @@ async def run_agent(url: str, player: int) -> None:
             msg_type = message["type"]
             if msg_type == "round_start":
                 print(f"round started: hand={message['your_hand']}")
-            elif msg_type == "tick":
-                await ws.send(json.dumps({
-                    "type": "command",
-                    "t": message["t"],
-                    "command": None,
-                }))
+            elif msg_type == "events":
+                # Streaming protocol: server pushes event deltas as state
+                # changes. A no-op client just ignores them.
+                pass
             elif msg_type == "round_end":
                 result = message["result"]
                 print(f"round ended: final_cash={result['final_cash']}")

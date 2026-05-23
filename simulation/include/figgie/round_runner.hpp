@@ -1,11 +1,10 @@
 #pragma once
 
-#include <memory>
 #include <vector>
 
-#include "figgie/agent.hpp"
 #include "figgie/command.hpp"
 #include "figgie/config.hpp"
+#include "figgie/player_profile.hpp"
 #include "figgie/settlement.hpp"
 
 namespace figgie {
@@ -15,14 +14,17 @@ namespace figgie {
 RoundResult run_scripted_round(const GameConfig& config,
                                const std::vector<Command>& commands);
 
-// Run one agent-driven round. Each `tick_ms`, the runner polls every agent
-// in order and schedules any commands they return. Commands at the same
-// tick are processed in agent-order (via increasing sequence_number).
+// Run one agent-driven round as a discrete event simulation. Each profile
+// pairs an Agent with a LatencyModel that samples the agent's next wake-up
+// delay in milliseconds. The runner owns one RNG (seeded from
+// config.seed) and threads it through every latency sample, so a fixed
+// seed yields a fully reproducible schedule. Commands are processed and
+// crossing quotes matched per-event — there are no ticks.
 //
-// Agent player_ids must match their position in `agents` (agents[0] -> 0,
-// agents[1] -> 1, ...). The number of agents must equal config.num_players.
+// Agent player_ids must match their position in `profiles` (profiles[0]
+// -> 0, profiles[1] -> 1, ...). The number of profiles must equal
+// config.num_players.
 RoundResult run_round(const GameConfig& config,
-                      std::vector<std::unique_ptr<Agent>>& agents,
-                      std::int64_t tick_ms = 50);
+                      std::vector<PlayerProfile>& profiles);
 
 }  // namespace figgie

@@ -5,7 +5,6 @@ export const sampleRound = {
     startingCash: 350,
     potSize: 200,
     roundLengthMs: 30000,
-    tickMs: 50,
     seed: 42
   },
   deckConfig: {

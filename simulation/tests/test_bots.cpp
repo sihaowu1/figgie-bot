@@ -5,6 +5,7 @@
 #include "figgie/agents/chaos_bot.hpp"
 #include "figgie/agents/naive_bot.hpp"
 #include "figgie/agents/sell_bot.hpp"
+#include "figgie/player_profile.hpp"
 #include "figgie/round_runner.hpp"
 #include "figgie/server.hpp"
 #include "test_util.hpp"
@@ -23,12 +24,15 @@ GameConfig cfg(std::uint64_t seed = 7, std::int64_t round_ms = 5000) {
     return c;
 }
 
-std::vector<std::unique_ptr<Agent>> make_chaos_agents(std::uint64_t base_seed) {
-    std::vector<std::unique_ptr<Agent>> v;
+std::vector<PlayerProfile> make_chaos_profiles(std::uint64_t base_seed) {
+    std::vector<PlayerProfile> v;
     for (int i = 0; i < 4; ++i) {
         ChaosBot::Config cc;
         cc.seed = base_seed + static_cast<std::uint64_t>(i);
-        v.push_back(std::make_unique<ChaosBot>(i, cc));
+        v.push_back(PlayerProfile{
+            std::make_unique<ChaosBot>(i, cc),
+            constant_latency(50),
+        });
     }
     return v;
 }
@@ -37,8 +41,8 @@ std::vector<std::unique_ptr<Agent>> make_chaos_agents(std::uint64_t base_seed) {
 
 FIGGIE_TEST_CASE("ChaosBot: round runs without illegal-state crashes") {
     GameConfig c = cfg(1, 2000);
-    auto agents = make_chaos_agents(1234);
-    auto result = run_round(c, agents, 50);
+    auto profiles = make_chaos_profiles(1234);
+    auto result = run_round(c, profiles);
     // Total cash injection equals pot size.
     int total = std::accumulate(result.final_cash.begin(), result.final_cash.end(), 0);
     FIGGIE_REQUIRE_EQ(total, 4 * 350 + 200);
@@ -47,16 +51,16 @@ FIGGIE_TEST_CASE("ChaosBot: round runs without illegal-state crashes") {
 FIGGIE_TEST_CASE("Bots demo: deterministic given the same seed") {
     auto run = []() {
         GameConfig c = cfg(99, 3000);
-        std::vector<std::unique_ptr<Agent>> v;
+        std::vector<PlayerProfile> v;
         ChaosBot::Config cc; cc.seed = 1;
-        v.push_back(std::make_unique<ChaosBot>(0, cc));
+        v.push_back(PlayerProfile{std::make_unique<ChaosBot>(0, cc), constant_latency(100)});
         NaiveBot::Config nc; nc.seed = 2;
-        v.push_back(std::make_unique<NaiveBot>(1, nc));
+        v.push_back(PlayerProfile{std::make_unique<NaiveBot>(1, nc), constant_latency(100)});
         SellBot::Config sc;
-        v.push_back(std::make_unique<SellBot>(2, sc));
+        v.push_back(PlayerProfile{std::make_unique<SellBot>(2, sc), constant_latency(100)});
         ChaosBot::Config cc2; cc2.seed = 3;
-        v.push_back(std::make_unique<ChaosBot>(3, cc2));
-        return run_round(c, v, 100);
+        v.push_back(PlayerProfile{std::make_unique<ChaosBot>(3, cc2), constant_latency(100)});
+        return run_round(c, v);
     };
     auto a = run();
     auto b = run();
@@ -116,15 +120,15 @@ FIGGIE_TEST_CASE("NaiveBot: fair value is goal probability times $10") {
 
 FIGGIE_TEST_CASE("SellBot: places offers on suits it owns") {
     GameConfig c = cfg(31, 1000);
-    std::vector<std::unique_ptr<Agent>> agents;
+    std::vector<PlayerProfile> profiles;
     SellBot::Config sc;
-    agents.push_back(std::make_unique<SellBot>(0, sc));
-    ChaosBot::Config cc; cc.seed = 1;
+    profiles.push_back(PlayerProfile{std::make_unique<SellBot>(0, sc), constant_latency(100)});
     for (int i = 1; i < 4; ++i) {
         ChaosBot::Config cci; cci.seed = static_cast<std::uint64_t>(i + 1);
-        agents.push_back(std::make_unique<ChaosBot>(i, cci));
+        profiles.push_back(PlayerProfile{
+            std::make_unique<ChaosBot>(i, cci), constant_latency(100)});
     }
-    auto result = run_round(c, agents, 100);
+    auto result = run_round(c, profiles);
     // SellBot must have placed at least one offer event.
     int sell_offers = 0;
     for (const auto& ev : result.event_log) {

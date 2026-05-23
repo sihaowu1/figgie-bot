@@ -6,8 +6,8 @@ import {
   buildTimeline,
   computeStateAt,
   nextTimelineTime,
-  snapToNearestTick,
-  stepByTick,
+  snapToNearestEvent,
+  stepByEvent,
   visibleEventsForViewer
 } from "../src/replay.js";
 
@@ -57,22 +57,21 @@ describe("Figgie replay model", () => {
     assert.equal(nextTimelineTime(sampleRound, 30000, 1), 30000);
   });
 
-  it("snaps manual scrubber changes to configured simulation ticks", () => {
-    assert.equal(snapToNearestTick(sampleRound, 126), 150);
-    assert.equal(snapToNearestTick(sampleRound, -20), 0);
-    assert.equal(snapToNearestTick(sampleRound, 30020), 30000);
+  it("snaps manual scrubber changes to the nearest event time", () => {
+    assert.equal(snapToNearestEvent(sampleRound, 126), 150);
+    assert.equal(snapToNearestEvent(sampleRound, -20), 0);
+    assert.equal(snapToNearestEvent(sampleRound, 30020), 30000);
   });
 
-  it("steps by one configured tick at a time, independent of event boundaries", () => {
-    // sampleRound.config.tickMs is 50; events live at 0/100/150/200/...
-    assert.equal(stepByTick(sampleRound, 150, 1), 200);
-    assert.equal(stepByTick(sampleRound, 150, -1), 100);
-    // Snaps off-grid times before stepping.
-    assert.equal(stepByTick(sampleRound, 126, 1), 200);
-    assert.equal(stepByTick(sampleRound, 126, -1), 100);
+  it("steps to the next/previous event time", () => {
+    assert.equal(stepByEvent(sampleRound, 150, 1), 200);
+    assert.equal(stepByEvent(sampleRound, 150, -1), 100);
+    // Off-grid times step to the next/previous event boundary.
+    assert.equal(stepByEvent(sampleRound, 126, 1), 150);
+    assert.equal(stepByEvent(sampleRound, 126, -1), 100);
     // Clamps at round boundaries.
-    assert.equal(stepByTick(sampleRound, 0, -1), 0);
-    assert.equal(stepByTick(sampleRound, 30000, 1), 30000);
+    assert.equal(stepByEvent(sampleRound, 0, -1), 0);
+    assert.equal(stepByEvent(sampleRound, 30000, 1), 30000);
   });
 
   it("keeps private hand events scoped to the selected viewer", () => {

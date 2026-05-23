@@ -4,11 +4,15 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <queue>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,6 +21,7 @@
 
 #include "figgie/agent.hpp"
 #include "figgie/agent_factory.hpp"
+#include "figgie/player_profile.hpp"
 #include "figgie/server.hpp"
 #include "figgie/wire_json.hpp"
 
@@ -25,33 +30,17 @@ namespace {
 
 using json = nlohmann::json;
 
-class RoundCoordinator;
+class StreamCoordinator;
 class SpectatorCoordinator;
 
 struct PerSocketData {
-    RoundCoordinator* coordinator = nullptr;
+    StreamCoordinator*    stream    = nullptr;
     SpectatorCoordinator* spectator = nullptr;
-    PlayerId player_id = -1;
-    std::size_t last_event_index = 0;
+    PlayerId              player_id = -1;
+    std::size_t           last_event_index = 0;
 };
 
 using Ws = uWS::WebSocket<false, true, PerSocketData>;
-
-enum class Phase {
-    Lobby,
-    InTick,
-    Settling,
-    Done,
-};
-
-struct PlayerSlot {
-    Ws* socket = nullptr;
-    bool ready = false;
-    bool active = false;
-    std::size_t last_seen = 0;
-    bool responded = false;
-    std::optional<Command> pending_command;
-};
 
 std::optional<int> parse_int(std::string_view text) {
     if (text.empty()) {
@@ -59,7 +48,7 @@ std::optional<int> parse_int(std::string_view text) {
     }
     int out = 0;
     const char* first = text.data();
-    const char* last = text.data() + text.size();
+    const char* last  = text.data() + text.size();
     auto [ptr, ec] = std::from_chars(first, last, out);
     if (ec != std::errc{} || ptr != last) {
         return std::nullopt;
@@ -68,9 +57,7 @@ std::optional<int> parse_int(std::string_view text) {
 }
 
 void send_json(Ws* ws, const json& message) {
-    if (!ws) {
-        return;
-    }
+    if (!ws) return;
     const std::string payload = message.dump();
     ws->send(payload, uWS::OpCode::TEXT);
 }
@@ -79,9 +66,38 @@ json error_message(std::string reason) {
     return json{{"type", "error"}, {"reason", std::move(reason)}};
 }
 
-class RoundCoordinator {
+// Tie-breaking wake event for the DES scheduler (shared by spectator).
+struct WakeEvent {
+    std::int64_t  time_ms;
+    std::uint64_t tiebreaker;
+    std::size_t   agent_index;
+    bool operator<(const WakeEvent& other) const noexcept {
+        if (time_ms != other.time_ms) return time_ms > other.time_ms;
+        return tiebreaker > other.tiebreaker;
+    }
+};
+
+constexpr std::uint64_t kSchedulerSeedMixer = 0x9E3779B97F4A7C15ULL;
+
+// ---------------------------------------------------------------------------
+// StreamCoordinator: real-time streaming /figgie endpoint. Players connect,
+// send "ready", and once everyone is ready the round starts. Commands are
+// processed immediately on arrival (stamped with wall-clock elapsed since
+// round start); event deltas are pushed back. A single us_timer fires at
+// round_length_ms (wall-clock) to settle.
+// ---------------------------------------------------------------------------
+
+enum class StreamPhase { Lobby, Streaming, Done };
+
+struct StreamSlot {
+    Ws* socket = nullptr;
+    bool ready  = false;
+    bool active = false;
+};
+
+class StreamCoordinator {
 public:
-    RoundCoordinator(WsServerConfig config, std::ostream& log)
+    StreamCoordinator(WsServerConfig config, std::ostream& log)
         : config_(std::move(config)),
           server_(config_.game),
           log_(log),
@@ -89,15 +105,15 @@ public:
 
     void create_timer() {
         auto* loop = reinterpret_cast<us_loop_t*>(uWS::Loop::get());
-        timer_ = us_create_timer(loop, 0, sizeof(RoundCoordinator*));
-        RoundCoordinator* self = this;
-        std::memcpy(us_timer_ext(timer_), &self, sizeof(self));
+        end_timer_ = us_create_timer(loop, 0, sizeof(StreamCoordinator*));
+        StreamCoordinator* self = this;
+        std::memcpy(us_timer_ext(end_timer_), &self, sizeof(self));
     }
 
     void close_timer() {
-        if (timer_) {
-            us_timer_close(timer_);
-            timer_ = nullptr;
+        if (end_timer_) {
+            us_timer_close(end_timer_);
+            end_timer_ = nullptr;
         }
     }
 
@@ -111,44 +127,33 @@ public:
              << ":" << config_.port << "/figgie\n";
     }
 
-    bool listened() const noexcept {
-        return listen_socket_ != nullptr;
-    }
+    bool listened() const noexcept { return listen_socket_ != nullptr; }
 
     std::optional<PlayerId> reserve_player(std::optional<int> requested) {
-        if (phase_ != Phase::Lobby) {
-            return std::nullopt;
-        }
+        if (phase_ != StreamPhase::Lobby) return std::nullopt;
 
         const std::optional<PlayerId> assigned = assign_player(requested);
-        if (!assigned.has_value()) {
-            return std::nullopt;
-        }
+        if (!assigned.has_value()) return std::nullopt;
 
-        PlayerSlot& slot = slots_[static_cast<std::size_t>(*assigned)];
+        StreamSlot& slot = slots_[static_cast<std::size_t>(*assigned)];
         slot.active = true;
-        slot.ready = false;
-        slot.responded = false;
-        slot.pending_command.reset();
+        slot.ready  = false;
         return assigned;
     }
 
     void on_open(Ws* ws) {
         auto* data = ws->getUserData();
-        data->coordinator = this;
+        data->stream = this;
         if (!valid_player(data->player_id)) {
             send_json(ws, error_message("socket has no reserved player"));
             ws->end(1008, "no player slot");
             return;
         }
-
-        PlayerSlot& slot = slots_[static_cast<std::size_t>(data->player_id)];
+        StreamSlot& slot = slots_[static_cast<std::size_t>(data->player_id)];
         slot.socket = ws;
-        slot.ready = false;
+        slot.ready  = false;
         slot.active = true;
-        slot.last_seen = 0;
-        slot.responded = false;
-        slot.pending_command.reset();
+        data->last_event_index = 0;
 
         send_json(ws, json{
             {"type", "hello"},
@@ -162,13 +167,11 @@ public:
             send_json(ws, error_message("only text JSON messages are supported"));
             return;
         }
-
         const PlayerId player_id = ws->getUserData()->player_id;
         if (!valid_player(player_id)) {
             send_json(ws, error_message("socket has no assigned player"));
             return;
         }
-
         json payload;
         try {
             payload = json::parse(message);
@@ -176,48 +179,28 @@ public:
             send_json(ws, error_message(std::string("invalid JSON: ") + ex.what()));
             return;
         }
-
         const std::string type = payload.value("type", "");
-        if (type == "ready") {
-            handle_ready(player_id);
-            return;
-        }
-        if (type == "command") {
-            handle_command(player_id, payload);
-            return;
-        }
+        if (type == "ready")   { handle_ready(player_id); return; }
+        if (type == "command") { handle_command(player_id, payload); return; }
         send_json(ws, error_message("unknown message type"));
     }
 
     void on_close(Ws* ws) {
         const PlayerId player_id = ws->getUserData()->player_id;
-        if (!valid_player(player_id)) {
-            return;
-        }
-
-        PlayerSlot& slot = slots_[static_cast<std::size_t>(player_id)];
+        if (!valid_player(player_id)) return;
+        StreamSlot& slot = slots_[static_cast<std::size_t>(player_id)];
         if (slot.socket == ws) {
             slot.socket = nullptr;
-            slot.ready = false;
-            slot.responded = true;
-            slot.pending_command.reset();
-            if (phase_ == Phase::Lobby) {
-                slot.active = false;
-            }
-        }
-
-        if (phase_ == Phase::InTick && all_active_players_responded()) {
-            close_tick();
+            slot.ready  = false;
+            if (phase_ == StreamPhase::Lobby) slot.active = false;
         }
     }
 
 private:
-    static void on_timer(us_timer_t* timer) {
-        RoundCoordinator* self = nullptr;
+    static void on_end_timer(us_timer_t* timer) {
+        StreamCoordinator* self = nullptr;
         std::memcpy(&self, us_timer_ext(timer), sizeof(self));
-        if (self) {
-            self->close_tick();
-        }
+        if (self) self->finish_round();
     }
 
     bool valid_player(PlayerId player_id) const noexcept {
@@ -226,16 +209,13 @@ private:
 
     std::optional<PlayerId> assign_player(std::optional<int> requested) const {
         if (requested.has_value()) {
-            if (!valid_player(*requested)) {
-                return std::nullopt;
-            }
+            if (!valid_player(*requested)) return std::nullopt;
             const auto index = static_cast<std::size_t>(*requested);
             if (slots_[index].socket != nullptr || slots_[index].active) {
                 return std::nullopt;
             }
             return *requested;
         }
-
         for (PlayerId id = 0; id < config_.game.num_players; ++id) {
             const auto index = static_cast<std::size_t>(id);
             if (slots_[index].socket == nullptr && !slots_[index].active) {
@@ -246,201 +226,153 @@ private:
     }
 
     bool all_players_ready() const {
-        return std::all_of(slots_.begin(), slots_.end(), [](const PlayerSlot& slot) {
-            return slot.socket != nullptr && slot.active && slot.ready;
+        return std::all_of(slots_.begin(), slots_.end(), [](const StreamSlot& s) {
+            return s.socket != nullptr && s.active && s.ready;
         });
     }
 
-    bool all_active_players_responded() const {
-        return std::all_of(slots_.begin(), slots_.end(), [](const PlayerSlot& slot) {
-            return !slot.active || slot.socket == nullptr || slot.responded;
-        });
+    std::int64_t wall_clock_elapsed_ms() const {
+        const auto now = std::chrono::steady_clock::now();
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - round_start_clock_).count();
     }
 
     void handle_ready(PlayerId player_id) {
-        if (phase_ != Phase::Lobby) {
+        if (phase_ != StreamPhase::Lobby) {
             send_json(slots_[static_cast<std::size_t>(player_id)].socket,
                       error_message("ready is only valid before the round starts"));
             return;
         }
         slots_[static_cast<std::size_t>(player_id)].ready = true;
-        if (all_players_ready()) {
-            start_round();
-        }
+        if (all_players_ready()) start_round();
     }
 
     void handle_command(PlayerId player_id, const json& payload) {
-        PlayerSlot& slot = slots_[static_cast<std::size_t>(player_id)];
-        if (phase_ != Phase::InTick) {
-            send_json(slot.socket, error_message("command received outside an active tick"));
+        StreamSlot& slot = slots_[static_cast<std::size_t>(player_id)];
+        if (phase_ != StreamPhase::Streaming) {
+            send_json(slot.socket, error_message("command received outside an active round"));
             return;
         }
-        const std::int64_t t = payload.value("t", std::int64_t{-1});
-        if (t != current_tick_ms_) {
-            send_json(slot.socket, error_message("command tick does not match current tick"));
+        if (!payload.contains("command") || payload.at("command").is_null()) {
+            // Explicit no-op; nothing to do.
             return;
         }
-        if (slot.responded) {
-            send_json(slot.socket, error_message("duplicate command for tick"));
+        Command command;
+        try {
+            command = payload.at("command").get<Command>();
+        } catch (const std::exception& ex) {
+            send_json(slot.socket, error_message(std::string("invalid command: ") + ex.what()));
             return;
         }
-
-        slot.responded = true;
-        slot.pending_command.reset();
-        if (payload.contains("command") && !payload.at("command").is_null()) {
-            try {
-                Command command = payload.at("command").get<Command>();
-                command.player_id = player_id;
-                command.submitted_at_ms = current_tick_ms_;
-                command.sequence_number = 0;
-                slot.pending_command = command;
-            } catch (const std::exception& ex) {
-                send_json(slot.socket, error_message(std::string("invalid command: ") + ex.what()));
-                slot.pending_command.reset();
-            }
+        command.player_id       = player_id;
+        command.submitted_at_ms = wall_clock_elapsed_ms();
+        command.sequence_number = 0;
+        server_.schedule_command(command);
+        while (server_.has_pending_commands() && !server_.is_round_over()) {
+            server_.process_next_command();
         }
-
-        if (all_active_players_responded()) {
-            close_tick();
-        }
+        server_.match_crossing_quotes();
+        broadcast_events();
+        if (server_.is_round_over()) finish_round();
     }
 
     void start_round() {
-        phase_ = Phase::InTick;
+        phase_ = StreamPhase::Streaming;
         server_.start_round();
+        round_start_clock_ = std::chrono::steady_clock::now();
 
         for (PlayerId id = 0; id < config_.game.num_players; ++id) {
-            PlayerSlot& slot = slots_[static_cast<std::size_t>(id)];
+            StreamSlot& slot = slots_[static_cast<std::size_t>(id)];
+            if (!slot.socket) continue;
             PlayerView view = server_.view_for(id);
             send_json(slot.socket, json{
                 {"type", "round_start"},
                 {"player_id", id},
                 {"your_hand", view.own_inventory},
                 {"num_players", config_.game.num_players},
+                {"now_ms", server_.now_ms()},
             });
         }
-
-        current_tick_ms_ = 0;
-        begin_tick();
+        broadcast_events();
+        arm_end_timer();
     }
 
-    void begin_tick() {
-        phase_ = Phase::InTick;
-        for (PlayerId id = 0; id < config_.game.num_players; ++id) {
-            PlayerSlot& slot = slots_[static_cast<std::size_t>(id)];
-            slot.responded = !slot.active || slot.socket == nullptr;
-            slot.pending_command.reset();
-            if (!slot.active || slot.socket == nullptr) {
-                continue;
-            }
+    void arm_end_timer() {
+        if (!end_timer_) return;
+        const int delay_ms = static_cast<int>(
+            std::max<std::int64_t>(1, config_.game.round_length_ms));
+        us_timer_set(end_timer_, &StreamCoordinator::on_end_timer, delay_ms, 0);
+    }
 
-            PlayerView view = server_.view_for(id);
-            std::vector<Event> recent;
-            if (slot.last_seen < view.recent_public_events.size()) {
-                recent.assign(view.recent_public_events.begin() + static_cast<std::ptrdiff_t>(slot.last_seen),
-                              view.recent_public_events.end());
+    void broadcast_events() {
+        const auto& log = server_.current_state().event_log;
+        const std::size_t total = log.size();
+        for (std::size_t idx = 0; idx < slots_.size(); ++idx) {
+            StreamSlot& slot = slots_[idx];
+            if (!slot.socket) continue;
+            auto* data = slot.socket->getUserData();
+            if (data->last_event_index >= total) continue;
+            json events = json::array();
+            for (std::size_t i = data->last_event_index; i < total; ++i) {
+                const auto& ev = log[i];
+                if (ev.is_public) {
+                    events.push_back(ev);
+                } else if (ev.type == EventType::PrivateHandDealt &&
+                           ev.player_id.has_value() &&
+                           *ev.player_id == static_cast<PlayerId>(idx)) {
+                    events.push_back(ev);
+                }
             }
-            slot.last_seen = view.recent_public_events.size();
-
+            data->last_event_index = total;
             send_json(slot.socket, json{
-                {"type", "tick"},
-                {"t", current_tick_ms_},
-                {"view", view},
-                {"recent_events", recent},
+                {"type", "events"},
+                {"now_ms", server_.now_ms()},
+                {"events", std::move(events)},
             });
         }
-
-        if (all_active_players_responded()) {
-            close_tick();
-            return;
-        }
-        arm_tick_deadline();
     }
 
-    void arm_tick_deadline() {
-        if (!timer_) {
-            return;
-        }
-        const int delay_ms = static_cast<int>(std::max<std::int64_t>(1, config_.tick_ms));
-        us_timer_set(timer_, &RoundCoordinator::on_timer, delay_ms, 0);
-    }
+    void finish_round() {
+        if (phase_ != StreamPhase::Streaming) return;
+        phase_ = StreamPhase::Done;
+        if (end_timer_) us_timer_set(end_timer_, &StreamCoordinator::on_end_timer, 0, 0);
 
-    void disarm_tick_deadline() {
-        if (timer_) {
-            us_timer_set(timer_, &RoundCoordinator::on_timer, 0, 0);
-        }
-    }
-
-    void close_tick() {
-        if (phase_ != Phase::InTick) {
-            return;
-        }
-        disarm_tick_deadline();
-
-        for (PlayerId id = 0; id < config_.game.num_players; ++id) {
-            PlayerSlot& slot = slots_[static_cast<std::size_t>(id)];
-            if (!slot.pending_command.has_value()) {
-                continue;
-            }
-            server_.schedule_command(*slot.pending_command);
-            slot.pending_command.reset();
-        }
-
-        while (server_.has_pending_commands() && !server_.is_round_over()) {
-            server_.process_next_command();
-        }
-        server_.match_crossing_quotes();
-
-        if (server_.is_round_over() ||
-            current_tick_ms_ + config_.tick_ms > config_.game.round_length_ms) {
-            settle_round();
-            return;
-        }
-
-        current_tick_ms_ += config_.tick_ms;
-        begin_tick();
-    }
-
-    void settle_round() {
-        phase_ = Phase::Settling;
         server_.run_until_end();
+        broadcast_events();
         RoundResult result = server_.settle_round();
 
-        const json message{
-            {"type", "round_end"},
-            {"result", result},
-        };
-        for (PlayerSlot& slot : slots_) {
+        const json message{{"type", "round_end"}, {"result", result}};
+        for (StreamSlot& slot : slots_) {
             if (slot.socket) {
                 send_json(slot.socket, message);
                 slot.socket->end(1000, "round complete");
             }
             slot.active = false;
-            slot.ready = false;
-            slot.responded = true;
+            slot.ready  = false;
+            slot.socket = nullptr;
         }
-
         if (listen_socket_) {
             us_listen_socket_close(0, listen_socket_);
             listen_socket_ = nullptr;
         }
-        phase_ = Phase::Done;
     }
 
-    WsServerConfig config_;
-    GameServer server_;
-    std::ostream& log_;
-    std::vector<PlayerSlot> slots_;
-    Phase phase_ = Phase::Lobby;
-    std::int64_t current_tick_ms_ = 0;
-    us_timer_t* timer_ = nullptr;
-    us_listen_socket_t* listen_socket_ = nullptr;
+    WsServerConfig                 config_;
+    GameServer                     server_;
+    std::ostream&                  log_;
+    std::vector<StreamSlot>        slots_;
+    StreamPhase                    phase_ = StreamPhase::Lobby;
+    us_timer_t*                    end_timer_ = nullptr;
+    us_listen_socket_t*            listen_socket_ = nullptr;
+    std::chrono::steady_clock::time_point round_start_clock_{};
 };
 
 // ---------------------------------------------------------------------------
-// Spectator: runs bots internally and broadcasts a strict superset of the
-// engine's event log to read-only watchers. Connecting clients can configure
-// per-slot agents and start/restart rounds without dropping the connection.
+// SpectatorCoordinator: runs bots internally as a discrete event simulation
+// and broadcasts the full event log to read-only watchers. Each agent is a
+// PlayerProfile with its own LatencyModel; one us_timer is rearmed to the
+// next wake event's wall-clock delta. A second us_timer enforces
+// round_length_ms.
 // ---------------------------------------------------------------------------
 
 class SpectatorCoordinator {
@@ -450,16 +382,16 @@ public:
 
     void create_timer() {
         auto* loop = reinterpret_cast<us_loop_t*>(uWS::Loop::get());
-        timer_ = us_create_timer(loop, 0, sizeof(SpectatorCoordinator*));
+        wake_timer_ = us_create_timer(loop, 0, sizeof(SpectatorCoordinator*));
         SpectatorCoordinator* self = this;
-        std::memcpy(us_timer_ext(timer_), &self, sizeof(self));
+        std::memcpy(us_timer_ext(wake_timer_), &self, sizeof(self));
+        end_timer_  = us_create_timer(loop, 0, sizeof(SpectatorCoordinator*));
+        std::memcpy(us_timer_ext(end_timer_), &self, sizeof(self));
     }
 
     void close_timer() {
-        if (timer_) {
-            us_timer_close(timer_);
-            timer_ = nullptr;
-        }
+        if (wake_timer_) { us_timer_close(wake_timer_); wake_timer_ = nullptr; }
+        if (end_timer_)  { us_timer_close(end_timer_);  end_timer_  = nullptr; }
     }
 
     void on_listen(us_listen_socket_t* listen_socket) {
@@ -472,9 +404,7 @@ public:
              << ":" << config_.port << "/spectator\n";
     }
 
-    bool listened() const noexcept {
-        return listen_socket_ != nullptr;
-    }
+    bool listened() const noexcept { return listen_socket_ != nullptr; }
 
     void on_open(Ws* ws) {
         auto* data = ws->getUserData();
@@ -483,19 +413,15 @@ public:
         sockets_.insert(ws);
 
         send_json(ws, hello_message());
-
         if (running_) {
-            // Catch the late joiner up: replay round_start + all events so far.
-            send_json(ws, round_start_message());
+            send_json(ws, round_start_cached_);
             broadcast_events_to(ws);
         }
     }
 
     void on_close(Ws* ws) {
         sockets_.erase(ws);
-        if (sockets_.empty() && running_) {
-            stop_round("all spectators disconnected");
-        }
+        if (sockets_.empty() && running_) stop_round("all spectators disconnected");
     }
 
     void on_message(Ws* ws, std::string_view message, uWS::OpCode op_code) {
@@ -503,7 +429,6 @@ public:
             send_json(ws, error_message("only text JSON messages are supported"));
             return;
         }
-
         json payload;
         try {
             payload = json::parse(message);
@@ -511,33 +436,27 @@ public:
             send_json(ws, error_message(std::string("invalid JSON: ") + ex.what()));
             return;
         }
-
         const std::string type = payload.value("type", "");
-        if (type == "configure_round") {
-            handle_configure(ws, payload);
-            return;
-        }
-        if (type == "start_round") {
-            handle_start(ws);
-            return;
-        }
+        if (type == "configure_round") { handle_configure(ws, payload); return; }
+        if (type == "start_round")     { handle_start(ws);              return; }
         send_json(ws, error_message("unknown message type"));
     }
 
 private:
-    static void on_timer(us_timer_t* timer) {
+    static void on_wake_timer(us_timer_t* timer) {
         SpectatorCoordinator* self = nullptr;
         std::memcpy(&self, us_timer_ext(timer), sizeof(self));
-        if (self) {
-            self->advance_tick();
-        }
+        if (self) self->fire_next_wake();
+    }
+    static void on_end_timer(us_timer_t* timer) {
+        SpectatorCoordinator* self = nullptr;
+        std::memcpy(&self, us_timer_ext(timer), sizeof(self));
+        if (self) self->finish_round();
     }
 
     json hello_message() const {
         json agents = json::array();
-        for (const auto& kind : available_agent_kinds()) {
-            agents.push_back(kind);
-        }
+        for (const auto& kind : available_agent_kinds()) agents.push_back(kind);
         return json{
             {"type", "spectator_hello"},
             {"available_agents", agents},
@@ -547,12 +466,11 @@ private:
 
     json default_config_json() const {
         return json{
-            {"num_players", config_.game.num_players},
-            {"starting_cash", config_.game.starting_cash},
-            {"pot_size", config_.game.pot_size},
+            {"num_players",     config_.game.num_players},
+            {"starting_cash",   config_.game.starting_cash},
+            {"pot_size",        config_.game.pot_size},
             {"round_length_ms", config_.game.round_length_ms},
-            {"seed", config_.game.seed},
-            {"tick_ms", config_.tick_ms},
+            {"seed",            config_.game.seed},
         };
     }
 
@@ -561,27 +479,20 @@ private:
             send_json(ws, error_message("a round is already in progress"));
             return;
         }
-
         GameConfig game = config_.game;
-        std::int64_t tick_ms = config_.tick_ms;
         if (payload.contains("config") && payload.at("config").is_object()) {
             const auto& c = payload.at("config");
-            game.num_players    = c.value("num_players",    game.num_players);
-            game.starting_cash  = c.value("starting_cash",  game.starting_cash);
-            game.pot_size       = c.value("pot_size",       game.pot_size);
+            game.num_players     = c.value("num_players",     game.num_players);
+            game.starting_cash   = c.value("starting_cash",   game.starting_cash);
+            game.pot_size        = c.value("pot_size",        game.pot_size);
             game.round_length_ms = c.value("round_length_ms", game.round_length_ms);
-            game.seed           = c.value("seed",           game.seed);
-            tick_ms             = c.value("tick_ms",        tick_ms);
+            game.seed            = c.value("seed",            game.seed);
         }
-        if (game.num_players <= 0 || tick_ms <= 0) {
+        if (game.num_players <= 0) {
             send_json(ws, error_message("invalid round config"));
             return;
         }
-
-        std::vector<std::string> kinds(static_cast<std::size_t>(game.num_players));
-        for (std::size_t i = 0; i < kinds.size(); ++i) {
-            kinds[i] = "chaos";  // sensible default, overridden below
-        }
+        std::vector<std::string> kinds(static_cast<std::size_t>(game.num_players), "chaos");
         if (payload.contains("agents") && payload.at("agents").is_array()) {
             for (const auto& entry : payload.at("agents")) {
                 const int slot = entry.value("slot", -1);
@@ -593,25 +504,22 @@ private:
                 kinds[static_cast<std::size_t>(slot)] = kind;
             }
         }
-
-        std::vector<std::unique_ptr<Agent>> agents;
-        agents.reserve(kinds.size());
+        std::vector<PlayerProfile> profiles;
+        profiles.reserve(kinds.size());
         try {
             for (std::size_t i = 0; i < kinds.size(); ++i) {
-                agents.push_back(make_agent(kinds[i],
-                                            static_cast<PlayerId>(i),
-                                            game.seed));
+                profiles.push_back(PlayerProfile{
+                    make_agent(kinds[i], static_cast<PlayerId>(i), game.seed),
+                    exponential_latency(100.0),
+                });
             }
         } catch (const std::exception& ex) {
             send_json(ws, error_message(std::string("agent factory: ") + ex.what()));
             return;
         }
-
         pending_game_     = game;
-        pending_tick_ms_  = tick_ms;
-        pending_agents_   = std::move(agents);
+        pending_profiles_ = std::move(profiles);
         configured_       = true;
-
         send_json(ws, json{{"type", "round_configured"}});
     }
 
@@ -624,40 +532,39 @@ private:
             send_json(ws, error_message("call configure_round before start_round"));
             return;
         }
-
-        server_      = std::make_unique<GameServer>(pending_game_);
-        agents_      = std::move(pending_agents_);
-        last_seen_   = std::vector<std::size_t>(agents_.size(), 0);
-        active_game_ = pending_game_;
-        active_tick_ms_ = pending_tick_ms_;
-        configured_  = false;
-        running_     = true;
-        current_t_   = 0;
+        server_       = std::make_unique<GameServer>(pending_game_);
+        profiles_     = std::move(pending_profiles_);
+        last_seen_    = std::vector<std::size_t>(profiles_.size(), 0);
+        active_game_  = pending_game_;
+        configured_   = false;
+        running_      = true;
+        rng_.seed(active_game_.seed ^ kSchedulerSeedMixer);
+        wakes_ = {};
 
         server_->start_round();
+        round_start_clock_ = std::chrono::steady_clock::now();
 
-        // Each socket starts the new round at event index 0.
-        for (Ws* ws : sockets_) {
-            ws->getUserData()->last_event_index = 0;
-        }
+        for (Ws* s : sockets_) s->getUserData()->last_event_index = 0;
 
-        // Cache the round_start frame (used for late joiners).
         round_start_cached_ = build_round_start_frame();
         broadcast(round_start_cached_);
-
-        // Initial event delta (RoundStarted + all PrivateHandDealt).
         broadcast_events();
 
-        arm_tick();
+        for (std::size_t i = 0; i < profiles_.size(); ++i) {
+            std::int64_t delay = std::max<std::int64_t>(1, profiles_[i].latency(rng_));
+            wakes_.push({delay, rng_(), i});
+        }
+        arm_wake_timer();
+        arm_end_timer();
     }
 
     json build_round_start_frame() const {
         const GameState& s = server_->current_state();
         json agents = json::array();
-        for (std::size_t i = 0; i < agents_.size(); ++i) {
+        for (std::size_t i = 0; i < profiles_.size(); ++i) {
             agents.push_back(json{
                 {"slot", static_cast<int>(i)},
-                {"name", agents_[i]->name()},
+                {"name", profiles_[i].agent->name()},
             });
         }
         return json{
@@ -671,39 +578,71 @@ private:
                 {"pot_size",        active_game_.pot_size},
                 {"round_length_ms", active_game_.round_length_ms},
                 {"seed",            active_game_.seed},
-                {"tick_ms",         active_tick_ms_},
             }},
         };
     }
 
-    void advance_tick() {
-        if (!running_ || !server_) {
+    std::int64_t wall_clock_elapsed_ms() const {
+        const auto now = std::chrono::steady_clock::now();
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - round_start_clock_).count();
+    }
+
+    void arm_wake_timer() {
+        if (!wake_timer_ || !running_) return;
+        // Drop any wakes past the round end.
+        while (!wakes_.empty() &&
+               wakes_.top().time_ms > active_game_.round_length_ms) {
+            wakes_.pop();
+        }
+        if (wakes_.empty()) {
+            us_timer_set(wake_timer_, &SpectatorCoordinator::on_wake_timer, 0, 0);
             return;
         }
+        const std::int64_t next_t = wakes_.top().time_ms;
+        const std::int64_t delay  = std::max<std::int64_t>(
+            1, next_t - wall_clock_elapsed_ms());
+        us_timer_set(wake_timer_, &SpectatorCoordinator::on_wake_timer,
+                     static_cast<int>(delay), 0);
+    }
 
-        // Each agent picks one optional command per tick. Bots see only their
-        // own PlayerView, identical to run_round() in round_runner.cpp.
-        for (std::size_t i = 0; i < agents_.size(); ++i) {
-            Agent& agent = *agents_[i];
-            PlayerView view = server_->view_for(agent.player_id());
+    void arm_end_timer() {
+        if (!end_timer_) return;
+        const int delay = static_cast<int>(
+            std::max<std::int64_t>(1, active_game_.round_length_ms));
+        us_timer_set(end_timer_, &SpectatorCoordinator::on_end_timer, delay, 0);
+    }
 
-            std::vector<Event> recent;
-            if (last_seen_[i] < view.recent_public_events.size()) {
-                recent.assign(view.recent_public_events.begin() +
-                              static_cast<std::ptrdiff_t>(last_seen_[i]),
-                              view.recent_public_events.end());
-            }
-            last_seen_[i] = view.recent_public_events.size();
+    void fire_next_wake() {
+        if (!running_ || !server_) return;
+        if (wakes_.empty() || wakes_.top().time_ms > active_game_.round_length_ms) {
+            return;
+        }
+        WakeEvent w = wakes_.top();
+        wakes_.pop();
 
-            auto maybe = agent.choose_next_command(view, recent);
-            if (!maybe) continue;
+        PlayerProfile& p = profiles_[w.agent_index];
+        PlayerView view = server_->view_for(p.agent->player_id());
+        view.now_ms = w.time_ms;
+        view.time_remaining_ms =
+            std::max<std::int64_t>(0, active_game_.round_length_ms - w.time_ms);
+
+        std::vector<Event> recent;
+        if (last_seen_[w.agent_index] < view.recent_public_events.size()) {
+            recent.assign(view.recent_public_events.begin() +
+                          static_cast<std::ptrdiff_t>(last_seen_[w.agent_index]),
+                          view.recent_public_events.end());
+        }
+        last_seen_[w.agent_index] = view.recent_public_events.size();
+
+        auto maybe = p.agent->choose_next_command(view, recent);
+        if (maybe) {
             Command c = *maybe;
-            c.player_id = agent.player_id();
-            c.submitted_at_ms = std::max(c.submitted_at_ms, current_t_);
+            c.player_id       = p.agent->player_id();
+            c.submitted_at_ms = std::max(c.submitted_at_ms, w.time_ms);
             c.sequence_number = 0;
             server_->schedule_command(c);
         }
-
         while (server_->has_pending_commands() && !server_->is_round_over()) {
             server_->process_next_command();
         }
@@ -711,58 +650,54 @@ private:
 
         broadcast_events();
 
-        if (server_->is_round_over() ||
-            current_t_ + active_tick_ms_ > active_game_.round_length_ms) {
+        if (server_->is_round_over()) {
             finish_round();
             return;
         }
 
-        current_t_ += active_tick_ms_;
-        arm_tick();
+        std::int64_t next =
+            w.time_ms + std::max<std::int64_t>(1, p.latency(rng_));
+        if (next <= active_game_.round_length_ms) {
+            wakes_.push({next, rng_(), w.agent_index});
+        }
+        arm_wake_timer();
     }
 
     void finish_round() {
-        if (!server_) {
-            return;
-        }
-        server_->run_until_end();
-        broadcast_events();  // capture any RoundEnded / SettlementPaid events.
+        if (!server_ || !running_) return;
+        if (wake_timer_) us_timer_set(wake_timer_, &SpectatorCoordinator::on_wake_timer, 0, 0);
+        if (end_timer_)  us_timer_set(end_timer_,  &SpectatorCoordinator::on_end_timer,  0, 0);
 
+        server_->run_until_end();
+        broadcast_events();
         RoundResult result = server_->settle_round();
         broadcast(json{{"type", "round_end"}, {"result", result}});
 
-        running_ = false;
-        agents_.clear();
+        running_  = false;
+        profiles_.clear();
         last_seen_.clear();
+        wakes_ = {};
         server_.reset();
         round_start_cached_ = json::object();
-        // Keep the listen socket open for the next round.
     }
 
     void stop_round(std::string_view reason) {
         if (!running_) return;
         log_ << "Spectator: stopping round (" << reason << ")\n";
-        running_ = false;
-        agents_.clear();
+        if (wake_timer_) us_timer_set(wake_timer_, &SpectatorCoordinator::on_wake_timer, 0, 0);
+        if (end_timer_)  us_timer_set(end_timer_,  &SpectatorCoordinator::on_end_timer,  0, 0);
+        running_  = false;
+        profiles_.clear();
         last_seen_.clear();
+        wakes_ = {};
         server_.reset();
         round_start_cached_ = json::object();
-    }
-
-    void arm_tick() {
-        if (!timer_) return;
-        const int delay_ms = static_cast<int>(std::max<std::int64_t>(1, active_tick_ms_));
-        us_timer_set(timer_, &SpectatorCoordinator::on_timer, delay_ms, 0);
     }
 
     void broadcast_events() {
         if (!server_) return;
         const auto& log = server_->current_state().event_log;
-        if (log.empty()) return;
-        // Find the smallest cursor across sockets so we never re-serialize
-        // events already sent to every spectator.
         const std::size_t total = log.size();
-
         for (Ws* ws : sockets_) {
             auto* data = ws->getUserData();
             if (data->last_event_index >= total) continue;
@@ -772,9 +707,9 @@ private:
             }
             data->last_event_index = total;
             send_json(ws, json{
-                {"type", "events"},
-                {"t", server_->now_ms()},
-                {"events", std::move(events)},
+                {"type",    "events"},
+                {"now_ms",  server_->now_ms()},
+                {"events",  std::move(events)},
             });
         }
     }
@@ -791,41 +726,36 @@ private:
         }
         data->last_event_index = total;
         send_json(ws, json{
-            {"type", "events"},
-            {"t", server_->now_ms()},
+            {"type",   "events"},
+            {"now_ms", server_->now_ms()},
             {"events", std::move(events)},
         });
     }
 
-    json round_start_message() const {
-        return round_start_cached_;
-    }
-
     void broadcast(const json& message) {
-        for (Ws* ws : sockets_) {
-            send_json(ws, message);
-        }
+        for (Ws* ws : sockets_) send_json(ws, message);
     }
 
-    WsServerConfig                       config_;
-    std::ostream&                        log_;
-    std::unordered_set<Ws*>              sockets_;
-    us_timer_t*                          timer_ = nullptr;
-    us_listen_socket_t*                  listen_socket_ = nullptr;
+    WsServerConfig                  config_;
+    std::ostream&                   log_;
+    std::unordered_set<Ws*>         sockets_;
+    us_timer_t*                     wake_timer_    = nullptr;
+    us_timer_t*                     end_timer_     = nullptr;
+    us_listen_socket_t*             listen_socket_ = nullptr;
 
-    bool                                 configured_ = false;
-    bool                                 running_    = false;
-    GameConfig                           pending_game_{};
-    std::int64_t                         pending_tick_ms_ = 100;
-    std::vector<std::unique_ptr<Agent>>  pending_agents_;
+    bool                            configured_ = false;
+    bool                            running_    = false;
+    GameConfig                      pending_game_{};
+    std::vector<PlayerProfile>      pending_profiles_;
 
-    GameConfig                           active_game_{};
-    std::int64_t                         active_tick_ms_ = 100;
-    std::int64_t                         current_t_ = 0;
-    std::unique_ptr<GameServer>          server_;
-    std::vector<std::unique_ptr<Agent>>  agents_;
-    std::vector<std::size_t>             last_seen_;
-    json                                 round_start_cached_ = json::object();
+    GameConfig                      active_game_{};
+    std::unique_ptr<GameServer>     server_;
+    std::vector<PlayerProfile>      profiles_;
+    std::vector<std::size_t>        last_seen_;
+    std::priority_queue<WakeEvent>  wakes_;
+    std::mt19937_64                 rng_{0};
+    std::chrono::steady_clock::time_point round_start_clock_{};
+    json                            round_start_cached_ = json::object();
 };
 
 }  // namespace
@@ -836,9 +766,6 @@ WsServer::WsServer(WsServerConfig config)
 bool WsServer::run(std::ostream& log) {
     if (config_.game.num_players <= 0) {
         throw std::invalid_argument("WsServer: num_players must be positive");
-    }
-    if (config_.tick_ms <= 0) {
-        throw std::invalid_argument("WsServer: tick_ms must be positive");
     }
     if (config_.port < 0 || config_.port > 65535) {
         throw std::invalid_argument("WsServer: port must be in [0, 65535]");
@@ -882,17 +809,15 @@ bool WsServer::run(std::ostream& log) {
             spectator.close_timer();
             return false;
         }
-
         app.run();
         spectator.close_timer();
         return true;
     }
 
-    RoundCoordinator coordinator(config_, log);
+    StreamCoordinator coordinator(config_, log);
     coordinator.create_timer();
 
     uWS::App app;
-
     app.ws<PerSocketData>("/figgie", {
         .compression = uWS::DISABLED,
         .maxPayloadLength = 64 * 1024,
@@ -907,13 +832,11 @@ bool WsServer::run(std::ostream& log) {
                     return;
                 }
             }
-
             const std::optional<PlayerId> assigned = coordinator.reserve_player(requested);
             if (!assigned.has_value()) {
                 res->writeStatus("403 Forbidden")->end("no player slot available");
                 return;
             }
-
             res->template upgrade<PerSocketData>(
                 {&coordinator, nullptr, *assigned, 0},
                 req->getHeader("sec-websocket-key"),
@@ -942,7 +865,6 @@ bool WsServer::run(std::ostream& log) {
         coordinator.close_timer();
         return false;
     }
-
     app.run();
     coordinator.close_timer();
     return true;

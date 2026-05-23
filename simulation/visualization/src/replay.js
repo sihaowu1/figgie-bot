@@ -26,13 +26,20 @@ export function buildTimeline(round) {
   return [...new Set([0, ...eventTimes, roundLengthMs])].sort((a, b) => a - b);
 }
 
-export function snapToNearestTick(round, timeMs) {
-  const tickMs = round?.config?.tickMs ?? round?.config?.tick_ms;
+export function snapToNearestEvent(round, timeMs) {
+  const timeline = buildTimeline(round);
   const clamped = clampTime(round, timeMs);
-  if (!tickMs || tickMs <= 0) {
-    return clamped;
+  if (timeline.length === 0) return clamped;
+  let best = timeline[0];
+  let bestDelta = Math.abs(clamped - best);
+  for (const t of timeline) {
+    const delta = Math.abs(clamped - t);
+    if (delta < bestDelta) {
+      best = t;
+      bestDelta = delta;
+    }
   }
-  return clampTime(round, Math.round(clamped / tickMs) * tickMs);
+  return clampTime(round, best);
 }
 
 export function nextTimelineTime(round, currentTimeMs, direction = 1) {
@@ -44,13 +51,8 @@ export function nextTimelineTime(round, currentTimeMs, direction = 1) {
   return [...timeline].reverse().find((timeMs) => timeMs < clamped) ?? timeline[0] ?? clamped;
 }
 
-export function stepByTick(round, currentTimeMs, direction = 1) {
-  const tickMs = round?.config?.tickMs ?? round?.config?.tick_ms ?? 0;
-  const snapped = snapToNearestTick(round, currentTimeMs);
-  if (!tickMs || tickMs <= 0) {
-    return clampTime(round, snapped + (direction >= 0 ? 1 : -1));
-  }
-  return clampTime(round, snapped + (direction >= 0 ? tickMs : -tickMs));
+export function stepByEvent(round, currentTimeMs, direction = 1) {
+  return nextTimelineTime(round, currentTimeMs, direction);
 }
 
 export function computeStateAt(round, requestedTimeMs, viewerId = 0) {

@@ -27,8 +27,7 @@ describe("Spectator wsClient", () => {
         starting_cash: 350,
         pot_size: 200,
         round_length_ms: 30000,
-        seed: 42,
-        tick_ms: 100
+        seed: 42
       }
     });
 
@@ -37,7 +36,7 @@ describe("Spectator wsClient", () => {
     assert.equal(round.players[0].name, "chaos:0");
     assert.equal(round.players[0].kind, "chaos");
     assert.equal(round.config.startingCash, 350);
-    assert.equal(round.config.tickMs, 100);
+    assert.equal(round.config.roundLengthMs, 30000);
 
     appendEvents(round, [
       { id: 1, time_ms: 0, type: "RoundStarted", is_public: true },

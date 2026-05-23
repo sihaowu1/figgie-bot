@@ -12,6 +12,7 @@
 
 #include "figgie/agent_factory.hpp"
 #include "figgie/config.hpp"
+#include "figgie/player_profile.hpp"
 #include "figgie/round_runner.hpp"
 #include "figgie/server.hpp"
 #include "figgie/tournament.hpp"
@@ -29,7 +30,6 @@ struct CliArgs {
     bool serve = false;
     bool spectator = false;
     bool verbose = false;
-    std::int64_t tick_ms = 100;
     std::string host = "0.0.0.0";
     int port = 9001;
     // Per-slot agent kind overrides ("chaos", "sell", "naive").
@@ -58,11 +58,10 @@ void print_usage() {
         "  --num-players <N>     number of players (default 4)\n"
         "  --scripted-demo       run a single deterministic scripted demo round\n"
         "  --bots-demo           run one round driven by internal agents\n"
-        "  --serve               run a lockstep WebSocket round server (/figgie)\n"
+        "  --serve               run a streaming WebSocket round server (/figgie)\n"
         "  --spectator           run the spectator WebSocket server (/spectator)\n"
         "  --host <HOST>         WebSocket bind host for --serve (default 0.0.0.0)\n"
         "  --port <PORT>         WebSocket bind port for --serve (default 9001)\n"
-        "  --tick-ms <N>         agent poll interval (default 100)\n"
         "  --agent SLOT=KIND     assign agent KIND (chaos|sell|naive) to player SLOT;\n"
         "                        repeatable. Defaults fill missing slots.\n"
         "  --verbose             print every event in the demo log\n"
@@ -100,7 +99,6 @@ bool parse_args(int argc, char** argv, CliArgs& out) {
         else if (a == "--spectator")     { out.spectator = true; }
         else if (a == "--host")          { const char* v = next(i); if (!v) return false; out.host = v; }
         else if (a == "--port")          { if (!parse_int(next(i), out.port))           return false; }
-        else if (a == "--tick-ms")       { if (!parse_int64(next(i), out.tick_ms))     return false; }
         else if (a == "--agent")         { if (!parse_agent_assignment(next(i), out.agent_overrides)) return false; }
         else if (a == "--verbose")       { out.verbose = true; }
         else { std::cerr << "Unknown argument: " << a << "\n"; return false; }
@@ -270,21 +268,24 @@ int run_bots_demo(const CliArgs& args) {
     std::cout << "\n--- Bots demo round ---\n";
 
     auto kinds = resolve_agent_kinds(args, config.num_players);
-    std::vector<std::unique_ptr<figgie::Agent>> agents;
-    agents.reserve(kinds.size());
+    std::vector<figgie::PlayerProfile> profiles;
+    profiles.reserve(kinds.size());
     for (std::size_t i = 0; i < kinds.size(); ++i) {
-        agents.push_back(figgie::make_agent(kinds[i],
-                                            static_cast<figgie::PlayerId>(i),
-                                            args.seed));
+        profiles.push_back(figgie::PlayerProfile{
+            figgie::make_agent(kinds[i],
+                               static_cast<figgie::PlayerId>(i),
+                               args.seed),
+            figgie::exponential_latency(100.0),
+        });
     }
 
     std::cout << "Players:";
-    for (std::size_t i = 0; i < agents.size(); ++i) {
-        std::cout << " " << i << "=" << agents[i]->name();
+    for (std::size_t i = 0; i < profiles.size(); ++i) {
+        std::cout << " " << i << "=" << profiles[i].agent->name();
     }
     std::cout << "\n\n";
 
-    auto result = figgie::run_round(config, agents, args.tick_ms);
+    auto result = figgie::run_round(config, profiles);
 
     std::cout << "Goal suit: " << figgie::suit_to_string(result.goal_suit) << "\n";
     std::cout << "Deck config:";
@@ -345,17 +346,15 @@ int run_ws_server(const CliArgs& args) {
     server_config.game = config;
     server_config.host = args.host;
     server_config.port = args.port;
-    server_config.tick_ms = args.tick_ms;
     server_config.mode = args.spectator
         ? figgie::WsServerMode::Spectator
-        : figgie::WsServerMode::PlayerLockstep;
+        : figgie::WsServerMode::PlayerStream;
 
     print_config(config);
-    std::cout << "Tick interval: " << server_config.tick_ms << " ms\n";
     if (server_config.mode == figgie::WsServerMode::Spectator) {
         std::cout << "Mode: spectator (/spectator endpoint)\n";
     } else {
-        std::cout << "Mode: player lockstep (/figgie endpoint)\n";
+        std::cout << "Mode: player stream (/figgie endpoint)\n";
     }
     figgie::WsServer server(server_config);
     return server.run(std::cout) ? 0 : 1;

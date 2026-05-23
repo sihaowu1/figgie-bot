@@ -24,7 +24,6 @@ export function createEmptyRound() {
       startingCash: 0,
       potSize: 0,
       roundLengthMs: 0,
-      tickMs: 100,
       seed: 0
     },
     goalSuit: null,
@@ -43,7 +42,6 @@ export function applyRoundStart(round, message) {
     startingCash: cfg.starting_cash ?? 0,
     potSize: cfg.pot_size ?? 0,
     roundLengthMs: cfg.round_length_ms ?? 0,
-    tickMs: cfg.tick_ms ?? 100,
     seed: cfg.seed ?? 0
   };
   round.goalSuit = message.goal_suit ?? null;
