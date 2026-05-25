@@ -29,6 +29,28 @@ A from-scratch simulator and Bayesian bot for [Jane Street's Figgie](https://www
 - `PlayerView` is the safe public/private projection handed to each agent. Bots never see the hidden deck or other players' hands.
 - `run_round` drives all agents on a tick clock and feeds each one the events emitted since its last poll.
 
+## Order book: intrusive linked lists
+
+Each suit keeps two **intrusive doubly-linked lists** — one for bids, one for offers — held in strict price-time priority order. "Intrusive" means the `prev`/`next` links live inside the quote node itself, so adding or removing a quote is a handful of pointer assignments: no array shifting, no reallocation, no re-sorting. The list head is always the best quote.
+
+**O(1) insertion.** The exchange is a discrete-event engine that processes commands strictly in `(submitted_at_ms, sequence_number)` order, so a newly placed quote is always the *newest* at its price. That invariant is the whole trick: a new quote simply gets spliced onto the tail of its price level. A small per-price "level tail" index (`price → last node at that price`) hands back that splice point in O(1), so the common path — re-quoting at a price that already has resting orders — is constant time. The earlier design re-ran `std::sort` over the entire side on every insert (`O(n log n)`); that is gone.
+
+The two remaining paths are cheap and bounded:
+
+- The **first** quote at a brand-new price walks the handful of distinct active price levels (not individual quotes) to find its slot — `O(L)`, where `L` is tiny in Figgie.
+- A rare genuinely **out-of-order** arrival (e.g. in unit tests that feed adversarial timestamps) walks back within its own price level to keep it sorted, degrading gracefully to `O(k)` for that level only.
+
+**O(1) everything-else.** A `QuoteId → node` hash map makes `find_quote`, `cancel_quote`, and `remove_quote` constant time, and unlinking is the usual two-pointer splice. `best_bid` / `best_offer` are just the list heads. Nodes are owned by an arena and **recycled through a free list**, so the frequent `clear_all` after each trade returns every node for reuse instead of freeing and reallocating.
+
+| Operation | Before (sorted `std::vector`) | After (intrusive list) |
+| --- | --- | --- |
+| `add_quote` | `O(n log n)` (full re-sort) | `O(1)` at an existing price level |
+| `find_quote` | `O(n)` scan | `O(1)` map lookup |
+| `cancel_quote` / `remove_quote` | `O(n)` find + `O(n)` shift | `O(1)` |
+| `best_bid` / `best_offer` | `O(1)` | `O(1)` |
+
+Ordering is byte-for-byte identical to the old comparator (price priority, then earliest time, then lowest sequence), so the engine's deterministic event log is unchanged — same seed still yields the same round.
+
 ## Quick start
 
 ```bash

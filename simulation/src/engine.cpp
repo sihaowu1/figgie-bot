@@ -262,11 +262,12 @@ std::vector<Event> Engine::match_crossing_quotes(GameState& state) {
 
     for (int s = 0; s < kNumSuits; ++s) {
         Suit suit = static_cast<Suit>(s);
-        const auto& book = state.book.book_for(suit);
-        if (book.bids.empty() || book.offers.empty()) continue;
+        auto best_bid_opt = state.book.best_bid(suit);
+        auto best_offer_opt = state.book.best_offer(suit);
+        if (!best_bid_opt || !best_offer_opt) continue;
 
-        const Quote best_bid = book.bids.front();
-        const Quote best_offer = book.offers.front();
+        const Quote best_bid = *best_bid_opt;
+        const Quote best_offer = *best_offer_opt;
 
         if (best_bid.price < best_offer.price) continue;        // no cross
         if (best_bid.player_id == best_offer.player_id) continue;  // self-trade
