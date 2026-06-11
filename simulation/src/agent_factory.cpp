@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "figgie/agents/bayes_bot.hpp"
 #include "figgie/agents/chaos_bot.hpp"
 #include "figgie/agents/naive_bot.hpp"
 #include "figgie/agents/sell_bot.hpp"
@@ -12,7 +13,7 @@ namespace figgie {
 namespace {
 
 const std::vector<std::string>& kinds_storage() {
-    static const std::vector<std::string> kinds = {"chaos", "sell", "naive"};
+    static const std::vector<std::string> kinds = {"chaos", "sell", "naive", "bayes"};
     return kinds;
 }
 
@@ -34,6 +35,11 @@ std::unique_ptr<Agent> make_agent(std::string_view kind,
         NaiveBot::Config cfg;
         cfg.seed = seed_mix ^ (0x517Cu + static_cast<std::uint64_t>(slot));
         return std::make_unique<NaiveBot>(slot, cfg);
+    }
+    if (kind == "bayes") {
+        BayesBot::Config cfg;
+        cfg.seed = seed_mix ^ (0xB47Eu + static_cast<std::uint64_t>(slot));
+        return std::make_unique<BayesBot>(slot, cfg);
     }
     throw std::invalid_argument("make_agent: unknown agent kind '" + std::string(kind) + "'");
 }

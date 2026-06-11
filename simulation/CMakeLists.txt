@@ -113,7 +113,18 @@ add_library(figgie_core STATIC
 
 target_include_directories(figgie_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    # The agent factory references the out-of-tree BayesBot header so the
+    # CLI can spawn `--agent N=bayes`. The header is interface-only; symbols
+    # are linked into consumers that pull in figgie_bayes_bot.
+    ${CMAKE_CURRENT_SOURCE_DIR}/../bot/include
 )
+
+# ---------------------------------------------------------------------------
+# Out-of-tree agents (in ../bot). Provides figgie_bayes_bot and registers
+# its own CTest entry.
+# ---------------------------------------------------------------------------
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../bot
+                 ${CMAKE_BINARY_DIR}/bot_build)
 
 # ---------------------------------------------------------------------------
 # WebSocket transport and JSON wire protocol.
@@ -133,7 +144,7 @@ target_link_libraries(figgie_ws PUBLIC
 # CLI executable
 # ---------------------------------------------------------------------------
 add_executable(figgie_sim src/main.cpp)
-target_link_libraries(figgie_sim PRIVATE figgie_core figgie_ws)
+target_link_libraries(figgie_sim PRIVATE figgie_core figgie_ws figgie_bayes_bot)
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -154,6 +165,6 @@ set(FIGGIE_TESTS
 
 foreach(test_name ${FIGGIE_TESTS})
     add_executable(${test_name} tests/${test_name}.cpp)
-    target_link_libraries(${test_name} PRIVATE figgie_core figgie_ws)
+    target_link_libraries(${test_name} PRIVATE figgie_core figgie_ws figgie_bayes_bot)
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
