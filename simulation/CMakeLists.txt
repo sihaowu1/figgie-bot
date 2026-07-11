@@ -168,3 +168,12 @@ foreach(test_name ${FIGGIE_TESTS})
     target_link_libraries(${test_name} PRIVATE figgie_core figgie_ws figgie_bayes_bot)
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+
+# ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+add_executable(bench_order_book benchmarks/order_book_benchmark.cpp)
+target_link_libraries(bench_order_book PRIVATE figgie_core)
+
+add_executable(bench_ws_roundtrip benchmarks/ws_roundtrip_benchmark.cpp)
+target_link_libraries(bench_ws_roundtrip PRIVATE figgie_core figgie_ws figgie_bayes_bot)
