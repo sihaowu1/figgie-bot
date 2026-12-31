@@ -1,6 +1,6 @@
 # Figgie Bot
 
-A from-scratch simulator and Bayesian bot for [Jane Street's Figgie](https://www.figgie.com/). Implemented as a discrete-event open-outcry exchange in C++ with a live browser UI.
+A from-scratch simulator, Bayesian bot and reinforcement-learning bot for [Jane Street's Figgie](https://www.figgie.com/). Implemented as a discrete-event open-outcry exchange in C++ with a live browser UI.
 
 ## Repository structure
 
@@ -13,10 +13,12 @@ figgie-bot/
 │   ├── tests/           GoogleTest suites (engine, book, settlement, wire format, ...)
 │   ├── benchmarks/      Order-book and WebSocket round-trip benchmarks
 │   └── visualization/   Browser spectator UI (static JS)
-└── bot/                 The Bayesian inference bot (BayesBot)
-    ├── src/             Belief tracking and trading logic
-    ├── tests/           Posterior-correctness test
-    └── benchmarks/      1000-game benchmark against the reference bots
+└── bot/                 The two strong bots: BayesBot and RlBot
+    ├── src/             BayesBot (bayes_bot.cpp), RlBot (rl_bot.cpp)
+    ├── src/rl/          Network, features, PPO learner, trained weights
+    ├── tools/           train_rl, the self-contained C++ trainer
+    ├── tests/           Posterior, gradient, legality and strength tests
+    └── benchmarks/      Benchmarks against the reference bots
 ```
 
 ## Getting started
@@ -31,6 +33,9 @@ cd simulation && mkdir build && cd build && cmake .. && cmake --build .
 # Launch the spectator server + browser UI
 ./figgie_sim --spectator --num-players 5 --round-ms 30000
 cd ../visualization && npm run serve   # open http://localhost:4173
+
+# One round with the trained RL bot in seat 0
+./figgie_sim --bots-demo --agent 0=rl --agent 1=bayes --agent 2=naive --agent 3=sell
 
 # Tests
 ctest --output-on-failure
@@ -80,6 +85,55 @@ The simulator is split into a small number of pieces with one clear owner of the
 
 **Trading.** Each tick the bot takes the best available deal first: buy from any offer priced below its buy value minus a required edge, or sell to any bid above its sell value plus the edge. If nothing is mispriced, it occasionally places its own quotes — a bid just under its value for the most-likely goal suit, an offer just above its value for the owned suit least likely to be the goal — skipping sides where it already has an equal-or-better quote working.
 
+## The reinforcement-learning bot
+
+`RlBot` (`--agent N=rl`) keeps BayesBot's beliefs but replaces its hand-written trading rules with a small neural network trained by PPO. Everything, training included, is plain C++ with no ML dependency, and the trained weights are compiled into the binary.
+
+**What it sees.** For each suit: its cards, BayesBot's goal probability and card values, the best quotes on each side, how many cards opponents provably hold, and what they have been bidding, offering and paying. Plus its cash, the time left and how active the table is. All of it comes from `PlayerView`.
+
+**What it can do.** Wait, or in any suit: take the best offer, hit the best bid, cancel its own quote, or quote at one of 16 prices from \$1 to \$30. Illegal actions are masked out, so the engine never rejects its commands.
+
+**One network, four suits.** The same network (about 26,000 weights) scores each suit from that suit's features, its same-color partner's, and a symmetric mix of the other two. Renaming the suits therefore cannot change its play, and it never has to learn the same thing four times.
+
+**How it learns.** Two training-only tricks make the signal clean enough to learn in minutes. The reward for each decision is the change in what the bot would be paid if the round settled right then; these add up to final profit minus a constant, so they speed up learning without changing the goal. And the critic, which only grades decisions, is shown the true goal suit and every hand. The playing network never is: a test checks that before any trading its goal prediction is no better than exact Bayes on its own hand.
+
+**Training.** 6.9M decisions over 85,000 rounds, 22 minutes on a laptop CPU (Core Ultra 7 155U). Opponents were a random mix of all the bots here, current self-play and older snapshots of itself.
+
+### Results
+
+Average profit per round and win rate over 5,000 rounds per lineup, on seeds never used in training or checkpoint selection. Each bot plays the same seat in the same rounds. The pot is \$200, so an average player makes \$50 at a 4-player table and \$40 at a 5-player one. A win is finishing the round with the highest profit at the table, with ties split, so an average player wins 25% of rounds with 4 players and 20% with 5.
+
+| Opponents | BayesBot profit | RlBot profit | Gain (95% CI) | BayesBot win rate | RlBot win rate |
+|---|---|---|---|---|---|
+| 3 naive | 84.0 | 118.9 | +34.9 ± 1.6 | 75.6% | 91.8% |
+| 2 naive, 1 sell | 90.6 | 112.0 | +21.4 ± 1.5 | 77.8% | 89.1% |
+| 3 sell | 92.4 | 118.4 | +26.0 ± 1.1 | 75.1% | 95.7% |
+| 3 bayes | 50.0 | 86.3 | +36.4 ± 1.4 | 23.8% | 43.5% |
+| 2 bayes, 1 rl | 39.4 | 77.5 | +38.0 ± 1.4 | 20.1% | 37.8% |
+| 3 rl | 7.9 | 50.6 | +42.8 ± 1.4 | 9.6% | 26.0% |
+| bayes, naive, sell (30 s rounds) | 52.8 | 101.8 | +49.0 ± 2.8 | 38.9% | 70.7% |
+| *naive, sell, chaos* | 90.9 | 204.2 | +113.3 ± 2.2 | 71.1% | 92.7% |
+| *3 chaos* | 106.8 | 390.2 | +283.3 ± 2.5 | 60.0% | 99.9% |
+| *bayes, naive, chaos (random latency)* | 66.1 | 189.5 | +123.4 ± 2.1 | 41.3% | 81.9% |
+| *bayes, naive, sell, chaos (5 players)* | 53.9 | 171.9 | +118.0 ± 2.1 | 40.6% | 79.8% |
+
+Read the *ChaosBot* rows with care. ChaosBot accepts any offer it can afford, and RlBot found that out: it sells ChaosBot cards for \$25-30. That is legal but says little about trading skill; the other rows are the fair comparison.
+
+RlBot has only ever played the bots in this repo, so these results say nothing about how it would do against people.
+
+### Retraining
+
+```bash
+# From the build directory. Writes last.ckpt (resumable) and best.ckpt.
+./bot_build/train_rl --out ../../bot/runs/my-run --iters 170 --rounds 500 --lr 1e-3 --threads 5
+
+# Compile a checkpoint into the bot, then rebuild and compare it with BayesBot
+./bot_build/train_rl --export ../../bot/runs/my-run/best.ckpt --to ../../bot/src/rl/rl_weights.inc
+cmake --build . && ./bot_build/rl_benchmark --rounds 5000
+```
+
+Changing the feature or action layout, or `--hidden`, requires retraining.
+
 ## The reference bots
 
 The simulation ships three simpler agents that serve as opponents and baselines:
@@ -90,6 +144,6 @@ The simulation ships three simpler agents that serve as opponents and baselines:
 
 ## Roadmap
 
-- RL-trained agent with self-play against the reference bots.
+- Give ChaosBot a price limit when it accepts quotes, then retrain RlBot without that exploit.
 - Automated tuning of BayesBot's evidence weights.
 - Hook the bot to the real Figgie game via a browser extension. 

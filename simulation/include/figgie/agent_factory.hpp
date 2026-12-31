@@ -11,7 +11,8 @@
 
 namespace figgie {
 
-// Construct an agent of the given kind ("chaos", "sell", "naive") for the
+// Construct an agent of the given kind ("chaos", "sell", "naive", "bayes",
+// "rl") for the
 // given player slot. The seed_mix is xor'ed into the agent's RNG seed so
 // that callers can derive distinct streams from a single base seed.
 //

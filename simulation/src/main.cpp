@@ -32,7 +32,8 @@ struct CliArgs {
     bool verbose = false;
     std::string host = "0.0.0.0";
     int port = 9001;
-    // Per-slot agent kind overrides ("chaos", "sell", "naive").
+    // Per-slot agent kind overrides ("chaos", "sell", "naive",
+    // "bayes", "rl").
     std::unordered_map<int, std::string> agent_overrides;
 };
 
@@ -62,8 +63,9 @@ void print_usage() {
         "  --spectator           run the spectator WebSocket server (/spectator)\n"
         "  --host <HOST>         WebSocket bind host for --serve (default 0.0.0.0)\n"
         "  --port <PORT>         WebSocket bind port for --serve (default 9001)\n"
-        "  --agent SLOT=KIND     assign agent KIND (chaos|sell|naive) to player SLOT;\n"
-        "                        repeatable. Defaults fill missing slots.\n"
+        "  --agent SLOT=KIND     assign agent KIND (chaos|sell|naive|bayes|rl) to\n"
+        "                        player SLOT; repeatable. Defaults fill\n"
+        "                        missing slots.\n"
         "  --verbose             print every event in the demo log\n"
         "  -h, --help            print this help and exit\n";
 }

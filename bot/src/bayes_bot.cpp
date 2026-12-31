@@ -257,7 +257,21 @@ double BayesBot::deal_constraint_probability(
 
     std::array<int, 4> alloc{};  // composition being enumerated (k <= 4)
 
-    for (int s = 0; s < kNumSuits; ++s) {
+    // Decode a state into the cards each opponent holds so far.
+    auto decode = [&](int idx) {
+        std::array<int, 4> used{};
+        int used_sum = 0;
+        for (int p = 0; p < k - 1; ++p) {
+            used[static_cast<std::size_t>(p)] = idx % dim;
+            used_sum += used[static_cast<std::size_t>(p)];
+            idx /= dim;
+        }
+        used[static_cast<std::size_t>(k - 1)] = assigned_total - used_sum;
+        return used;
+    };
+
+    constexpr int kLastSuit = kNumSuits - 1;
+    for (int s = 0; s < kLastSuit; ++s) {
         const int u = unseen[s];
         std::fill(g.begin(), g.end(), 0.0);
 
@@ -288,15 +302,7 @@ double BayesBot::deal_constraint_probability(
         for (int idx = 0; idx < nstates; ++idx) {
             const double base = f[static_cast<std::size_t>(idx)];
             if (base <= 0.0) continue;
-            // Decode the per-opponent totals so far.
-            std::array<int, 4> used{};
-            int rem_idx = idx, used_sum = 0;
-            for (int p = 0; p < k - 1; ++p) {
-                used[static_cast<std::size_t>(p)] = rem_idx % dim;
-                used_sum += used[static_cast<std::size_t>(p)];
-                rem_idx /= dim;
-            }
-            used[static_cast<std::size_t>(k - 1)] = assigned_total - used_sum;
+            const std::array<int, 4> used = decode(idx);
 
             for (const auto& comp : comps) {
                 bool fits = true;
@@ -323,13 +329,24 @@ double BayesBot::deal_constraint_probability(
         assigned_total += u;
     }
 
-    // Final state: every tracked opponent holds exactly cards_per_player.
-    int final_idx = 0, mul = 1;
-    for (int p = 0; p < k - 1; ++p) {
-        final_idx += cards_per_player * mul;
-        mul *= dim;
+    // Last suit: every opponent must end with exactly cards_per_player, so
+    // each state has a single possible completion — fill up every hand.
+    double satisfying = 0.0;
+    for (int idx = 0; idx < nstates; ++idx) {
+        const double base = f[static_cast<std::size_t>(idx)];
+        if (base <= 0.0) continue;
+        const std::array<int, 4> used = decode(idx);
+        double weight = 1.0;
+        int remaining = unseen[kLastSuit];
+        bool fits = true;
+        for (int p = 0; p < k && fits; ++p) {
+            const int need = cards_per_player - used[static_cast<std::size_t>(p)];
+            fits = need >= opponent_min_initial[p][kLastSuit] && need <= remaining;
+            weight *= binom(remaining, need);
+            remaining -= need;
+        }
+        if (fits) satisfying += base * weight;
     }
-    const double satisfying = f[static_cast<std::size_t>(final_idx)];
 
     double total_deals = 1.0;
     int remaining = total_unseen;
@@ -462,11 +479,8 @@ BayesBot::SuitValues BayesBot::compute_values(const PlayerView& view) const {
     return v;
 }
 
-std::optional<Command> BayesBot::choose_next_command(
-    const PlayerView& view,
-    const std::vector<Event>& recent_events) {
-    if (view.time_remaining_ms <= 0) return std::nullopt;
-
+void BayesBot::observe(const PlayerView& view,
+                       const std::vector<Event>& recent_events) {
     ensure_tracking(view);
 
     // One-shot fold of the dealt hand into the prior on first tick. Own
@@ -484,7 +498,14 @@ std::optional<Command> BayesBot::choose_next_command(
         constraints_dirty_ = false;
     }
     compose_weights();
+}
 
+std::optional<Command> BayesBot::choose_next_command(
+    const PlayerView& view,
+    const std::vector<Event>& recent_events) {
+    if (view.time_remaining_ms <= 0) return std::nullopt;
+
+    observe(view, recent_events);
     const SuitValues values = compute_values(view);
 
     // 1) Lift the most underpriced offer (price <= buy value - edge) we can
