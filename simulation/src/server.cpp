@@ -153,6 +153,7 @@ PlayerView GameServer::view_for(PlayerId player_id) const {
     v.active_offers = state_.book.all_offers();
     v.public_trade_history = state_.trade_history;
 
+    v.recent_public_events.reserve(state_.event_log.size());
     for (const auto& ev : state_.event_log) {
         if (ev.is_public) {
             v.recent_public_events.push_back(ev);

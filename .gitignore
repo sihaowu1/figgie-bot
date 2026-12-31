@@ -1,6 +1,9 @@
 /.claude
 /tasks
 
+# RlBot training checkpoints and logs
+/bot/runs
+
 /simulation/.claude
 /simulation/build
 simulation/build/.ninja_deps

@@ -129,6 +129,35 @@ public:
         const PlayerView& view,
         const std::vector<Event>& recent_events) override;
 
+    // Per-player public trading record and the derived lower bound on the
+    // player's dealt holding per suit.
+    struct PlayerTrack {
+        SuitArray bought{};
+        SuitArray sold{};
+        SuitArray min_initial{};
+    };
+
+    // Fold everything seen since the last call into the posterior without
+    // choosing an action. choose_next_command() starts with this; agents that
+    // want the beliefs but not the strategy (RlBot) call it directly. Must be
+    // called once per wake-up with the events emitted since the previous one.
+    void observe(const PlayerView& view, const std::vector<Event>& recent_events);
+
+    // Pot-aware marginal values for buying / selling one card of each suit.
+    struct SuitValues {
+        std::array<double, kNumSuits> buy{};
+        std::array<double, kNumSuits> sell{};
+        std::array<double, kNumSuits> post{};
+    };
+    SuitValues compute_values(const PlayerView& view) const;
+
+    // Indexed by player id; empty until the first observe(). The entry for
+    // this bot itself is never updated.
+    const std::vector<PlayerTrack>& tracks() const { return tracks_; }
+
+    // Posterior over all_valid_deck_configs(), in that order.
+    const std::array<double, 12>& config_posterior() const { return weights_; }
+
     // Inspection helpers for tests/benchmarks.
     std::array<double, kNumSuits> goal_posterior() const;
     Suit map_goal_suit() const;
@@ -151,14 +180,6 @@ public:
         int cards_per_player);
 
 private:
-    // Per-player public trading record and the derived lower bound on the
-    // player's dealt holding per suit.
-    struct PlayerTrack {
-        SuitArray bought{};
-        SuitArray sold{};
-        SuitArray min_initial{};
-    };
-
     void ensure_tracking(const PlayerView& view);
     void seed_from_hand(const SuitArray& hand);
     void process_events(const PlayerView& view,
@@ -167,14 +188,6 @@ private:
                               double z_floor, int price);
     void recompute_constraints();
     void compose_weights();
-
-    // Pot-aware marginal values for buying / selling one card of each suit.
-    struct SuitValues {
-        std::array<double, kNumSuits> buy{};
-        std::array<double, kNumSuits> sell{};
-        std::array<double, kNumSuits> post{};
-    };
-    SuitValues compute_values(const PlayerView& view) const;
 
     PlayerId id_;
     Config cfg_;

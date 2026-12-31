@@ -99,7 +99,7 @@ npm test
 - `--host HOST`   bind host for `--serve` / `--spectator` (default `0.0.0.0`)
 - `--port N`   bind port for `--serve` / `--spectator` (default 9001)
 - `--tick-ms N`   agent poll interval (default 100)
-- `--agent SLOT=KIND`   assign agent KIND (`chaos`, `sell`, `naive`)
+- `--agent SLOT=KIND`   assign agent KIND (`chaos`, `sell`, `naive`, `bayes`, `rl`)
 to player SLOT; repeatable. Applies to `--bots-demo` and to the
 default config exposed by `--spectator`. Unset slots fill from a
 default lineup (chaos, naive, sell, chaos, sell, …).
@@ -144,7 +144,7 @@ slot — clients configure which agent kind fills each slot, then watch.
 
 Server messages:
 
-- `spectator_hello`: `{ "type": "spectator_hello", "available_agents": ["chaos", "sell", "naive"], "default_config": { "num_players": 5, "round_length_ms": 30000, "tick_ms": 100, "seed": 42, "starting_cash": 350, "pot_size": 200 } }`
+- `spectator_hello`: `{ "type": "spectator_hello", "available_agents": ["chaos", "sell", "naive", "bayes", "rl"], "default_config": { "num_players": 5, "round_length_ms": 30000, "tick_ms": 100, "seed": 42, "starting_cash": 350, "pot_size": 200 } }`
 - `round_configured`: `{ "type": "round_configured" }` (ack)
 - `round_start`: `{ "type": "round_start", "goal_suit": "spades", "deck_config": {"counts":[12,10,10,8]}, "agents": [{"slot":0,"name":"chaos:0"},...], "config": {...} }`
 - `events`: `{ "type": "events", "t": 100, "events": [Event, ...] }` — only events newer than this socket's cursor; includes private events (full visibility).
@@ -186,6 +186,9 @@ concrete strategies live under `include/figgie/agents/`:
   against `fair = 10 * P(suit is goal)` with a configurable edge.
   - `SellBot` — sells its own inventory, raising the per-suit ask after a
   fill and lowering it after a quiet period.
+
+Two stronger agents live in `../bot`: `BayesBot` (`bayes`) and `RlBot`
+(`rl`). See the top-level `README.md`.
 - `make_agent(kind, slot, seed_mix)` (`include/figgie/agent_factory.hpp`)
 is the name-keyed factory shared by `--bots-demo`, `--spectator`, and
 the visualization's lobby.
